@@ -124,6 +124,7 @@ export function apply(ctx: Context, config: Config): void {
   // ---------- anima_tag：标签查询/校验 ----------
   ctx.tools.register(defineTool({
     name: 'anima_tag',
+    deferLoading: true,
     description: 'Danbooru 标签检索/校验（Anima 生图硬锚点）：按 keyword/prefix/group 查 canonical tag。artist 用 @前缀，group 可传 artist/character/series/general 等。matchMode 默认 auto（先 exact 后 fuzzy），直接命中才用 exact。',
     parameters: {
       keyword: { type: 'string', description: '精确关键词（canonical tag，如 1girl、blue_archive）' },
@@ -156,6 +157,7 @@ export function apply(ctx: Context, config: Config): void {
   // ---------- anima_tag_random：随机抽卡 ----------
   ctx.tools.register(defineTool({
     name: 'anima_tag_random',
+    deferLoading: true,
     description: 'Danbooru 随机抽卡（Anima 生图 roll/抽卡）：按分组随机取候选 tag。用户明确要求随机/抽卡时才用；随机候选不用 forPrompt。',
     parameters: {
       count: { type: 'number', description: '随机取 n 个（缺省 1）' },
