@@ -20,6 +20,7 @@ import {
   buildQueryArgs, buildRandomArgs, cliError, parseTagsOutput, timeoutMessage,
   type TagQueryArgs, type TagRandomArgs, type TagsRunResult,
 } from './pure.ts'
+import { queryTags, randomTags } from './csv.ts'
 import {
   animaTagsTrace, buildStamp, describeQueryKind, readPackageVersion, redactQuery,
   summarizeTagsResult, truncate,
@@ -36,12 +37,19 @@ const BUILD = buildStamp(OWN_FILE, readPackageVersion(OWN_FILE))
 export interface Config {
   /** danbooru-tags.exe 可执行文件绝对路径 */
   tagsBin: string
+  /**
+   * CSV 标签库目录（设置后**不再 spawn exe**，直接读 CSV；留空则走 tagsBin）。
+   * 为什么加它：原 exe 路径 2026-12-13 实测已不存在，而本机有更全的
+   * danbooru-tags-data-zh 库（10.4 万条，带中文/别名/图数）。
+   */
+  csvDir: string
   /** 子进程超时（ms） */
   timeoutMs: number
 }
 export const Config = z.object({
   // 默认命令名（PATH 查找）；部署组合用 config 显式指定 exe 绝对路径（本地路径不进源码）
   tagsBin: z.string().default('danbooru-tags'),
+  csvDir: z.string().default(''),
   timeoutMs: z.number().default(30000),
 })
 
@@ -92,13 +100,18 @@ export function apply(ctx: Context, config: Config): void {
     op: string,
     args: TraceQueryArgs,
     cliArgs: string[],
+    csvArgs: TagQueryArgs | TagRandomArgs,
   ): Promise<{ ok: boolean; result: TagsRunResult['data']; error?: string }> {
     const meta: TagsRunMeta = { exitCode: -1, timedOut: false }
     const startedAtMs = Date.now()
     let r: TagsRunResult | undefined
     let thrown: unknown = null
     try {
-      r = await runTags(config, cliArgs, undefined, meta)
+      r = config.csvDir
+        ? (phase === 'query'
+            ? queryTags(config.csvDir, csvArgs as TagQueryArgs)
+            : randomTags(config.csvDir, csvArgs as TagRandomArgs))
+        : await runTags(config, cliArgs, undefined, meta)
     } catch (err) {
       thrown = err
     }
@@ -108,7 +121,7 @@ export function apply(ctx: Context, config: Config): void {
     const summary = summarizeTagsResult(r?.data)
     const { kind, value } = describeQueryKind(args, phase)
     animaTagsTrace({
-      phase, build: BUILD, op, bin: config.tagsBin,
+      phase, build: BUILD, op, bin: config.csvDir || config.tagsBin,
       queryKind: kind, query: truncate(redactQuery(value)),
       matchMode: args.matchMode ?? '', budgetMs: config.timeoutMs,
       hitCount: summary.hitCount, matchLayers: summary.matchLayers,
@@ -150,7 +163,7 @@ export function apply(ctx: Context, config: Config): void {
       render: (_a: unknown, v: any) => [{ type: 'text', text: v.ok ? 'tag：' + JSON.stringify(v.result).slice(0, 300) : 'tag 查询失败：' + String(v.error ?? '').slice(0, 100) }],
     },
     async execute(args: TagQueryArgs) {
-      return runTool('query', 'anima_tag', args, buildQueryArgs(args))
+      return runTool('query', 'anima_tag', args, buildQueryArgs(args), args)
     },
   }))
 
@@ -178,18 +191,18 @@ export function apply(ctx: Context, config: Config): void {
       render: (_a: unknown, v: any) => [{ type: 'text', text: v.ok ? '随机：' + JSON.stringify(v.result).slice(0, 300) : '随机失败：' + String(v.error ?? '').slice(0, 100) }],
     },
     async execute(args: TagRandomArgs) {
-      return runTool('random', 'anima_tag_random', args, buildRandomArgs(args))
+      return runTool('random', 'anima_tag_random', args, buildRandomArgs(args), args)
     },
   }))
 
   ctx.effect(() => {
     // 进程级构建自报（Q1）：boot 行用中性值填充，字段与调用行完全同形（tail 后可直接读列）。
     animaTagsTrace({
-      phase: 'boot', build: BUILD, op: 'apply', bin: config.tagsBin,
+      phase: 'boot', build: BUILD, op: 'apply', bin: config.csvDir || config.tagsBin,
       queryKind: 'none', query: '', matchMode: '', budgetMs: config.timeoutMs,
       hitCount: 0, matchLayers: [], exitCode: -1, durationMs: 0, ok: true, timedOut: false,
     })
-    logger.info('ready（danbooru-tags 检索面：2 工具；tagsBin=' + config.tagsBin + '）')
+    logger.info('ready（danbooru-tags 检索面：2 工具；后端=' + (config.csvDir ? 'csv:' + config.csvDir : 'bin:' + config.tagsBin) + '）')
     return () => { /* 清理 */ }
   })
 }
